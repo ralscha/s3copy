@@ -62,8 +62,12 @@ func uploadToS3(ctx context.Context) error {
 		bucket = parsedBucket
 	}
 
+	previewPrefixes(source, "s3://"+bucket+"/"+s3Key)
 	for _, match := range matches {
 		if shouldIgnoreFile(match) {
+			if info, err := os.Stat(match); err == nil && !info.IsDir() {
+				recordOutcome(ctx, true, nil)
+			}
 			logInfo("Ignoring: %s\n", match)
 			continue
 		}
@@ -134,6 +138,7 @@ func uploadDirectory(ctx context.Context, uploader *manager.Client, localDir, s3
 			}
 
 			if shouldIgnoreFile(path) {
+				recordOutcome(producerCtx, true, nil)
 				logInfo("Ignoring file: %s\n", path)
 				return nil
 			}
@@ -167,7 +172,11 @@ func uploadFile(ctx context.Context, uploader *manager.Client, filePath, s3Key s
 	return uploadFileWithParams(ctx, uploader, bucket, s3Key, filePath, true)
 }
 
-func uploadFileWithParams(ctx context.Context, uploader *manager.Client, bucketName, s3Key, filePath string, checkSkipExisting bool) error {
+func uploadFileWithParams(ctx context.Context, uploader *manager.Client, bucketName, s3Key, filePath string, checkSkipExisting bool) (outErr error) {
+	skipped := false
+	if checkSkipExisting {
+		defer func() { recordOutcome(ctx, skipped, outErr) }()
+	}
 	if checkSkipExisting {
 		logInfo("Uploading %s to s3://%s/%s\n", filePath, bucketName, s3Key)
 	}
@@ -201,6 +210,7 @@ func uploadFileWithParams(ctx context.Context, uploader *manager.Client, bucketN
 			if err != nil {
 				logVerbose("Warning: %v\n", err)
 			} else if skip {
+				skipped = true
 				logInfo("Skipping %s (file already exists on S3 with same checksum)\n", filePath)
 				return nil
 			}

@@ -25,6 +25,7 @@ type FileInfo struct {
 }
 
 type SyncResult struct {
+	Unchanged  int
 	Uploaded   []string
 	Downloaded []string
 	Deleted    []string
@@ -71,6 +72,7 @@ func syncS3ToLocal(ctx context.Context, s3Client *s3.Client) (SyncResult, error)
 		s3Prefix += "/"
 	}
 
+	previewPrefixes("s3://"+s3Bucket+"/"+s3Prefix, destination)
 	s3Files, err := listS3Files(ctx, s3Client, s3Bucket, s3Prefix)
 	if err != nil {
 		return result, fmt.Errorf("failed to list S3 files: %v", err)
@@ -104,6 +106,8 @@ func syncS3ToLocal(ctx context.Context, s3Client *s3.Client) (SyncResult, error)
 		if localFile, exists := localFileMap[relPath]; exists {
 			if !filesAreSameByMode(ctx, s3Client, localFile, s3File, s3Bucket) {
 				toDownload = append(toDownload, s3File)
+			} else {
+				result.Unchanged++
 			}
 		} else {
 			toDownload = append(toDownload, s3File)
@@ -143,6 +147,7 @@ func syncLocalToS3(ctx context.Context, s3Client *s3.Client) (SyncResult, error)
 		s3Prefix += "/"
 	}
 
+	previewPrefixes(source, "s3://"+s3Bucket+"/"+s3Prefix)
 	localFiles, err := listLocalFilesWithOptions(source, shouldUseChecksumCompare())
 	if err != nil {
 		return result, fmt.Errorf("failed to list local files: %w", err)
@@ -171,6 +176,8 @@ func syncLocalToS3(ctx context.Context, s3Client *s3.Client) (SyncResult, error)
 		if s3File, exists := s3FileMap[relPath]; exists {
 			if !filesAreSameByMode(ctx, s3Client, localFile, s3File, s3Bucket) {
 				toUpload = append(toUpload, localFile)
+			} else {
+				result.Unchanged++
 			}
 		} else {
 			toUpload = append(toUpload, localFile)
@@ -581,7 +588,17 @@ func printSyncSummary(result SyncResult) {
 		return
 	}
 
-	fmt.Println("\n=== Sync Summary ===")
+	label := "Sync"
+	if dryRun {
+		label = "Preview"
+	}
+	fmt.Printf("%s: upload=%d download=%d delete=%d unchanged=%d errors=%d\n", label, len(result.Uploaded), len(result.Downloaded), len(result.Deleted), result.Unchanged, len(result.Errors))
+	if !verbose && len(result.Errors) == 0 {
+		if len(result.Uploaded)+len(result.Downloaded)+len(result.Deleted) == 0 {
+			fmt.Println("Directories are already in sync!")
+		}
+		return
+	}
 
 	if len(result.Uploaded) > 0 {
 		fmt.Printf("Uploaded: %d files\n", len(result.Uploaded))

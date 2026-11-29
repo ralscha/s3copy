@@ -315,6 +315,9 @@ func runCopy() error {
 		return fmt.Errorf("at least one of source or destination must be S3")
 	}
 
+	counts := &copyCounts{}
+	ctx = context.WithValue(ctx, countsKey{}, counts)
+	defer counts.print()
 	if sourceIsS3 {
 		if err := downloadFromS3(ctx); err != nil {
 			return fmt.Errorf("error downloading from S3: %w", err)

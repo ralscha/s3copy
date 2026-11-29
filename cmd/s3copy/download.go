@@ -51,6 +51,7 @@ func downloadFromS3(ctx context.Context) error {
 			}
 		}
 
+		previewPrefixes("s3://"+bucket+"/"+s3Key, finalDestination)
 		return downloadFile(ctx, downloader, s3Key, finalDestination)
 	}
 
@@ -58,6 +59,7 @@ func downloadFromS3(ctx context.Context) error {
 	if prefix != "" && !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
 	}
+	previewPrefixes("s3://"+bucket+"/"+prefix, destination)
 	paginator := s3.NewListObjectsV2Paginator(s3Client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(bucket),
 		Prefix: aws.String(prefix),
@@ -108,6 +110,9 @@ func downloadFromS3(ctx context.Context) error {
 				foundObjects = true
 
 				if shouldIgnoreFile(relPath) {
+					if !strings.HasSuffix(*obj.Key, "/") {
+						recordOutcome(producerCtx, true, nil)
+					}
 					logInfo("Ignoring: %s\n", *obj.Key)
 					continue
 				}
@@ -146,7 +151,11 @@ func downloadFile(ctx context.Context, downloader *manager.Client, s3Key, localP
 	return downloadFileWithParams(ctx, downloader, bucket, s3Key, localPath, true)
 }
 
-func downloadFileWithParams(ctx context.Context, downloader *manager.Client, bucketName, s3Key, localPath string, checkSkipExisting bool) error {
+func downloadFileWithParams(ctx context.Context, downloader *manager.Client, bucketName, s3Key, localPath string, checkSkipExisting bool) (outErr error) {
+	skipped := false
+	if checkSkipExisting {
+		defer func() { recordOutcome(ctx, skipped, outErr) }()
+	}
 	if checkSkipExisting {
 		logInfo("Downloading s3://%s/%s to %s\n", bucketName, s3Key, localPath)
 	}
@@ -169,6 +178,7 @@ func downloadFileWithParams(ctx context.Context, downloader *manager.Client, buc
 					if err != nil {
 						logVerbose("Warning: %v\n", err)
 					} else if skip {
+						skipped = true
 						logInfo("Skipping %s (local file already exists with same checksum)\n", localPath)
 						return nil
 					}
